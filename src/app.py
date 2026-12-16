@@ -5,7 +5,7 @@ A super simple FastAPI application that allows students to view and sign up
 for extracurricular activities at Mergington High School.
 """
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
 import os
@@ -13,6 +13,18 @@ from pathlib import Path
 
 app = FastAPI(title="Mergington High School API",
               description="API for viewing and signing up for extracurricular activities")
+
+
+@app.middleware("http")
+async def prevent_stale_responses(request: Request, call_next):
+    response = await call_next(request)
+    # Browsers otherwise heuristically cache static assets and activity data,
+    # which can hide newly registered participants until a manual reload.
+    if request.url.path.startswith("/static"):
+        response.headers["Cache-Control"] = "no-cache"
+    else:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 # Mount the static files directory
 current_dir = Path(__file__).parent
@@ -105,3 +117,18 @@ def signup_for_activity(activity_name: str, email: str):
     # Add student
     activity["participants"].append(email)
     return {"message": f"Signed up {email} for {activity_name}"}
+
+
+@app.delete("/activities/{activity_name}/participants")
+def unregister_from_activity(activity_name: str, email: str):
+    """Unregister a student from an activity"""
+    if activity_name not in activities:
+        raise HTTPException(status_code=404, detail="Activity not found")
+
+    participants = activities[activity_name]["participants"]
+    try:
+        participants.remove(email)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Student is not signed up for this activity") from None
+
+    return {"message": f"Unregistered {email} from {activity_name}"}
